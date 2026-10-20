@@ -10,6 +10,9 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
   const [protein, setProtein] = useState('0');
   const [carbs, setCarbs] = useState('0');
   const [fats, setFats] = useState('0');
+  const [fiber, setFiber] = useState('');
+  const [sugar, setSugar] = useState('');
+  const [sodium, setSodium] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // Store initial reference to allow proportional auto-scaling when serving changes
@@ -22,6 +25,9 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
       const p = Number(entry.protein) || 0;
       const cb = Number(entry.carbs) || 0;
       const f = Number(entry.fats) || 0;
+      const fib = entry.fiber !== null && entry.fiber !== undefined ? String(entry.fiber) : '';
+      const sug = entry.sugar !== null && entry.sugar !== undefined ? String(entry.sugar) : '';
+      const sod = entry.sodium !== null && entry.sodium !== undefined ? String(entry.sodium) : '';
 
       setMeal(entry.meal || 'Breakfast');
       setServingSize(String(sSize));
@@ -30,6 +36,9 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
       setProtein(String(p));
       setCarbs(String(cb));
       setFats(String(f));
+      setFiber(fib);
+      setSugar(sug);
+      setSodium(sod);
 
       setBaseRef({
         servingSize: sSize > 0 ? sSize : 1,
@@ -37,13 +46,16 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
         protein: p,
         carbs: cb,
         fats: f,
+        fiber: fib !== '' ? Number(fib) : null,
+        sugar: sug !== '' ? Number(sug) : null,
+        sodium: sod !== '' ? Number(sod) : null,
       });
     }
   }, [entry, isOpen]);
 
   if (!entry) return null;
 
-  // Auto-scale macros when serving amount changes
+  // Auto-scale macros and sub-macros when serving amount changes
   const handleServingChange = (val) => {
     setServingSize(val);
     const num = Number(val);
@@ -53,6 +65,15 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
       setProtein(String(Math.max(0, Math.round(baseRef.protein * ratio * 10) / 10)));
       setCarbs(String(Math.max(0, Math.round(baseRef.carbs * ratio * 10) / 10)));
       setFats(String(Math.max(0, Math.round(baseRef.fats * ratio * 10) / 10)));
+      if (baseRef.fiber !== null) {
+        setFiber(String(Math.max(0, Math.round(baseRef.fiber * ratio * 10) / 10)));
+      }
+      if (baseRef.sugar !== null) {
+        setSugar(String(Math.max(0, Math.round(baseRef.sugar * ratio * 10) / 10)));
+      }
+      if (baseRef.sodium !== null) {
+        setSodium(String(Math.max(0, Math.round(baseRef.sodium * ratio))));
+      }
     }
   };
 
@@ -70,6 +91,9 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
         protein: Math.max(0, Math.round((Number(protein) || 0) * 10) / 10),
         carbs: Math.max(0, Math.round((Number(carbs) || 0) * 10) / 10),
         fats: Math.max(0, Math.round((Number(fats) || 0) * 10) / 10),
+        fiber: fiber !== '' ? Math.max(0, Math.round((Number(fiber) || 0) * 10) / 10) : null,
+        sugar: sugar !== '' ? Math.max(0, Math.round((Number(sugar) || 0) * 10) / 10) : null,
+        sodium: sodium !== '' ? Math.max(0, Math.round(Number(sodium) || 0)) : null,
       });
       onClose();
     } catch (err) {
@@ -94,6 +118,9 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
             Item Name
           </span>
           <b className="text-white text-sm block mt-0.5 truncate">{entry.name}</b>
+          {entry.brand && (
+            <span className="text-[11px] text-[#9cb093] block mt-0.5">{entry.brand}</span>
+          )}
         </div>
 
         {/* Meal Category Dropdown */}
@@ -207,6 +234,53 @@ export default function EditFoodModal({ isOpen, onClose, entry, onSave }) {
                 value={fats}
                 onChange={(e) => setFats(e.target.value)}
                 className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-2 text-white text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Sub-macros */}
+          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#1e2330]">
+            <div>
+              <label className="text-[10px] text-[#9ba2b1] font-semibold block mb-1">
+                Fiber (g)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                placeholder="optional"
+                value={fiber}
+                onChange={(e) => setFiber(e.target.value)}
+                className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-1.5 text-white text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="text-[10px] text-[#9ba2b1] font-semibold block mb-1">
+                Sugar (g)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.1"
+                placeholder="optional"
+                value={sugar}
+                onChange={(e) => setSugar(e.target.value)}
+                className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-1.5 text-white text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="text-[10px] text-[#9ba2b1] font-semibold block mb-1">
+                Sodium (mg)
+              </label>
+              <input
+                type="number"
+                min="0"
+                placeholder="optional"
+                value={sodium}
+                onChange={(e) => setSodium(e.target.value)}
+                className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-1.5 text-white text-xs"
               />
             </div>
           </div>

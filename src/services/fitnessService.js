@@ -171,6 +171,11 @@ const safeStorage = {
   },
 };
 
+export function clearAllLocalData() {
+  safeStorage.clear();
+}
+
+
 function getLocalStore(userId = null) {
   const storeKey = getStoreKey(userId);
   try {
@@ -358,43 +363,94 @@ export async function getFoodDiary(userId, dateStr = toIsoDate()) {
 export async function addFoodDiaryEntry(userId, entry) {
   const prepared = {
     ...entry,
+    name: entry.name,
+    brand: entry.brand || null,
+    source: entry.source || 'Verified Database',
+    barcode: entry.barcode || null,
+    external_id: entry.external_id || entry.fdc_id || null,
     calories: Math.round(Number(entry.calories) || 0),
-    protein: Math.round(Number(entry.protein) || 0),
-    carbs: Math.round(Number(entry.carbs) || 0),
-    fats: Math.round(Number(entry.fats) || 0),
+    protein: Math.round((Number(entry.protein) || 0) * 10) / 10,
+    carbs: Math.round((Number(entry.carbs) || 0) * 10) / 10,
+    fats: Math.round((Number(entry.fats) || 0) * 10) / 10,
+    fiber: entry.fiber !== null && entry.fiber !== undefined ? Math.round((Number(entry.fiber) || 0) * 10) / 10 : null,
+    sugar: entry.sugar !== null && entry.sugar !== undefined ? Math.round((Number(entry.sugar) || 0) * 10) / 10 : null,
+    saturated_fat: entry.saturated_fat !== null && entry.saturated_fat !== undefined ? Math.round((Number(entry.saturated_fat) || 0) * 10) / 10 : null,
+    trans_fat: entry.trans_fat !== null && entry.trans_fat !== undefined ? Math.round((Number(entry.trans_fat) || 0) * 10) / 10 : null,
+    sodium: entry.sodium !== null && entry.sodium !== undefined ? Math.round(Number(entry.sodium) || 0) : null,
+    potassium: entry.potassium !== null && entry.potassium !== undefined ? Math.round(Number(entry.potassium) || 0) : null,
+    micronutrients: entry.micronutrients || {},
     serving_size: Number(entry.serving_size) || 1,
     serving_unit: entry.serving_unit || 'serving',
     entry_date: entry.entry_date || toIsoDate(),
+    meal: entry.meal || 'Breakfast',
   };
 
   if (await isSupabaseAuthenticatedUser(userId)) {
     try {
       const validFoodId = isValidUuid(entry.food_id) ? entry.food_id : null;
-      const { data, error } = await supabase
+      // First attempt full insert with all extended nutrition columns
+      const fullPayload = {
+        user_id: userId,
+        food_id: validFoodId,
+        entry_date: prepared.entry_date,
+        meal: prepared.meal,
+        name: prepared.name,
+        serving_size: prepared.serving_size,
+        serving_unit: prepared.serving_unit,
+        calories: prepared.calories,
+        protein: prepared.protein,
+        carbs: prepared.carbs,
+        fats: prepared.fats,
+        fiber: prepared.fiber ?? 0,
+        sugar: prepared.sugar,
+        saturated_fat: prepared.saturated_fat,
+        trans_fat: prepared.trans_fat,
+        sodium: prepared.sodium,
+        potassium: prepared.potassium,
+        brand: prepared.brand,
+        source: prepared.source,
+        barcode: prepared.barcode,
+        external_id: prepared.external_id,
+        micronutrients: prepared.micronutrients,
+      };
+
+      let insertRes = await supabase
         .from('food_diary_entries')
-        .insert({
-          user_id: userId,
-          food_id: validFoodId,
-          entry_date: prepared.entry_date,
-          meal: prepared.meal,
-          name: prepared.name,
-          serving_size: prepared.serving_size,
-          serving_unit: prepared.serving_unit,
-          calories: prepared.calories,
-          protein: prepared.protein,
-          carbs: prepared.carbs,
-          fats: prepared.fats,
-        })
+        .insert(fullPayload)
         .select()
         .single();
 
-      if (!error && data) {
-        const store = getLocalStore(userId);
-        store.foods = [...(store.foods || []), data];
-        saveLocalStore(store, userId);
-        return data;
+      // If failed due to missing new column on un-migrated DB, fallback to legacy schema columns
+      if (insertRes.error && insertRes.error.message?.includes('column')) {
+        console.warn('Supabase extended column missing, falling back to base schema columns:', insertRes.error.message);
+        insertRes = await supabase
+          .from('food_diary_entries')
+          .insert({
+            user_id: userId,
+            food_id: validFoodId,
+            entry_date: prepared.entry_date,
+            meal: prepared.meal,
+            name: prepared.name,
+            serving_size: prepared.serving_size,
+            serving_unit: prepared.serving_unit,
+            calories: prepared.calories,
+            protein: prepared.protein,
+            carbs: prepared.carbs,
+            fats: prepared.fats,
+          })
+          .select()
+          .single();
       }
-      console.warn('Supabase food insert error, falling back locally:', error?.message);
+
+      if (!insertRes.error && insertRes.data) {
+        // Merge full prepared snapshot with database response
+        const record = { ...prepared, ...insertRes.data };
+        const store = getLocalStore(userId);
+        store.foods = [...(store.foods || []), record];
+        saveLocalStore(store, userId);
+        return record;
+      }
+      console.warn('Supabase food insert error, falling back locally:', insertRes.error?.message);
     } catch (err) {
       console.warn('Supabase exception, falling back locally:', err?.message);
     }
@@ -410,6 +466,23 @@ export async function addFoodDiaryEntry(userId, entry) {
   store.foods = [...(store.foods || []), newEntry];
   saveLocalStore(store, userId);
   return newEntry;
+}
+
+export async function duplicateFoodDiaryEntry(userId, entryId, targetMeal = null, targetDate = null) {
+  const store = getLocalStore(userId);
+  const existing = (store.foods || []).find((f) => f.id === entryId);
+  if (!existing) {
+    throw new Error('Food entry not found to duplicate');
+  }
+
+  const duplicatedData = {
+    ...existing,
+    id: undefined,
+    meal: targetMeal || existing.meal,
+    entry_date: targetDate || existing.entry_date || toIsoDate(),
+  };
+
+  return await addFoodDiaryEntry(userId, duplicatedData);
 }
 
 export async function updateFoodDiaryEntry(userIdOrEntryId, entryIdOrUpdates, maybeUpdates) {
@@ -440,9 +513,9 @@ export async function updateFoodDiaryEntry(userIdOrEntryId, entryIdOrUpdates, ma
         .single();
       if (!error && data) {
         const store = getLocalStore(userId);
-        store.foods = (store.foods || []).map((f) => (f.id === entryId ? data : f));
+        store.foods = (store.foods || []).map((f) => (f.id === entryId ? { ...f, ...data } : f));
         saveLocalStore(store, userId);
-        return data;
+        return { ...store.foods.find((f) => f.id === entryId), ...data };
       }
     } catch (err) {
       console.warn('updateFoodDiaryEntry fallback:', err);
@@ -514,13 +587,21 @@ export async function createCustomFood(userId, food) {
     protein: Number(food.protein) || 0,
     carbs: Number(food.carbs) || 0,
     fats: Number(food.fats) || 0,
-    fiber: Number(food.fiber) || 0,
+    fiber: food.fiber !== null && food.fiber !== undefined ? Number(food.fiber) : 0,
+    sugar: food.sugar !== null && food.sugar !== undefined ? Number(food.sugar) : null,
+    saturated_fat: food.saturated_fat !== null && food.saturated_fat !== undefined ? Number(food.saturated_fat) : null,
+    trans_fat: food.trans_fat !== null && food.trans_fat !== undefined ? Number(food.trans_fat) : null,
+    sodium: food.sodium !== null && food.sodium !== undefined ? Number(food.sodium) : null,
+    potassium: food.potassium !== null && food.potassium !== undefined ? Number(food.potassium) : null,
+    micronutrients: food.micronutrients || {},
+    category: food.category || 'Custom',
+    source: 'Custom Food',
     is_custom: true,
   };
 
   if (await isSupabaseAuthenticatedUser(userId)) {
     try {
-      const { data, error } = await supabase
+      let insertRes = await supabase
         .from('foods')
         .insert({
           user_id: userId,
@@ -528,11 +609,34 @@ export async function createCustomFood(userId, food) {
         })
         .select()
         .single();
-      if (!error && data) {
+
+      // Graceful fallback for un-migrated DB
+      if (insertRes.error && insertRes.error.message?.includes('column')) {
+        insertRes = await supabase
+          .from('foods')
+          .insert({
+            user_id: userId,
+            name: prepared.name,
+            brand: prepared.brand,
+            serving_size: prepared.serving_size,
+            serving_unit: prepared.serving_unit,
+            calories: prepared.calories,
+            protein: prepared.protein,
+            carbs: prepared.carbs,
+            fats: prepared.fats,
+            fiber: prepared.fiber,
+            is_custom: true,
+          })
+          .select()
+          .single();
+      }
+
+      if (!insertRes.error && insertRes.data) {
+        const fullFood = { ...prepared, ...insertRes.data };
         const store = getLocalStore(userId);
-        store.customFoods = [...(store.customFoods || []), data];
+        store.customFoods = [...(store.customFoods || []), fullFood];
         saveLocalStore(store, userId);
-        return data;
+        return fullFood;
       }
     } catch (err) {
       console.warn('createCustomFood fallback:', err);

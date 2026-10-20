@@ -8,6 +8,9 @@ export default function GoalSettingsForm() {
   const [protein, setProtein] = useState(goals.protein || 160);
   const [carbs, setCarbs] = useState(goals.carbs || 300);
   const [fats, setFats] = useState(goals.fats || 85);
+  const [fiberTarget, setFiberTarget] = useState(goals.fiber_target || 30);
+  const [sugarTarget, setSugarTarget] = useState(goals.sugar_target || 50);
+  const [sodiumTarget, setSodiumTarget] = useState(goals.sodium_target || 2300);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -16,6 +19,9 @@ export default function GoalSettingsForm() {
       setProtein(goals.protein || 160);
       setCarbs(goals.carbs || 300);
       setFats(goals.fats || 85);
+      setFiberTarget(goals.fiber_target || 30);
+      setSugarTarget(goals.sugar_target || 50);
+      setSodiumTarget(goals.sodium_target || 2300);
     }
   }, [goals]);
 
@@ -28,6 +34,9 @@ export default function GoalSettingsForm() {
         protein: Number(protein),
         carbs: Number(carbs),
         fats: Number(fats),
+        fiber_target: Number(fiberTarget),
+        sugar_target: Number(sugarTarget),
+        sodium_target: Number(sodiumTarget),
       });
     } finally {
       setSaving(false);
@@ -106,10 +115,60 @@ export default function GoalSettingsForm() {
           </div>
         </div>
 
+        {/* Extended Health Benchmarks */}
+        <div className="pt-3 border-t border-[#232938]">
+          <span className="text-[11px] font-semibold text-[#8e96a8] block mb-2 uppercase tracking-wider">
+            Health Benchmarks (Optional)
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                Fiber Target (g)
+              </label>
+              <input
+                type="number"
+                min="10"
+                max="100"
+                value={fiberTarget}
+                onChange={(e) => setFiberTarget(e.target.value)}
+                className="w-full"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                Sugar Limit (g)
+              </label>
+              <input
+                type="number"
+                min="10"
+                max="200"
+                value={sugarTarget}
+                onChange={(e) => setSugarTarget(e.target.value)}
+                className="w-full"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                Sodium Limit (mg)
+              </label>
+              <input
+                type="number"
+                min="500"
+                max="6000"
+                value={sodiumTarget}
+                onChange={(e) => setSodiumTarget(e.target.value)}
+                className="w-full"
+              />
+            </div>
+          </div>
+        </div>
+
         <button
           type="submit"
           disabled={saving}
-          className="primary px-6 py-2.5 justify-center text-xs"
+          className="primary px-6 py-2.5 justify-center text-xs font-bold"
         >
           {saving ? 'Saving...' : 'Save daily goals'}
         </button>

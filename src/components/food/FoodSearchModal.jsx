@@ -1,14 +1,33 @@
-import React, { useState, useEffect } from 'react';
-import { Search, Plus, Sparkles, Loader2, AlertCircle, ArrowLeft } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Search,
+  Plus,
+  Sparkles,
+  Loader2,
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle,
+  Tag,
+  Scale,
+  Flame,
+  ChevronDown,
+} from 'lucide-react';
 import Modal from '../common/Modal';
-import { searchFoodDatabase } from '../../services/nutritionApi';
-import { calculateServingNutrition } from '../../utils/nutritionCalculations';
+import { searchFoodDatabase, searchLocalFoods } from '../../services/nutritionApi';
+import { calculateServingNutrition, normalizeUnit } from '../../utils/nutritionCalculations';
 import { useFitness } from '../../context/FitnessContext';
+import { formatNumber } from '../../utils/formatters';
 
-export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakfast', onOpenCustomFood }) {
+export default function FoodSearchModal({
+  isOpen,
+  onClose,
+  initialMeal = 'Breakfast',
+  onOpenCustomFood,
+}) {
   const { customFoods, addFood } = useFitness();
 
   const [query, setQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'indian' | 'staples' | 'custom'
   const [meal, setMeal] = useState(initialMeal);
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -20,7 +39,7 @@ export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakf
   // Serving calculation controls
   const [quantity, setQuantity] = useState(100);
   const [servingUnit, setServingUnit] = useState('g');
-  const [scaledNutrition, setScaledNutrition] = useState({ calories: 0, protein: 0, carbs: 0, fats: 0 });
+  const [scaledNutrition, setScaledNutrition] = useState(null);
 
   useEffect(() => {
     if (initialMeal) {
@@ -33,36 +52,73 @@ export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakf
     if (!isOpen) {
       setSelectedFood(null);
       setSubmitting(false);
-    }
-  }, [isOpen]);
-
-  // Debounced Search
-  useEffect(() => {
-    if (!query.trim()) {
+      setQuery('');
       setResults([]);
+    } else {
+      // Preload initial curated foods
+      const initialList = searchLocalFoods('a', customFoods).slice(0, 15);
+      setResults(initialList);
+    }
+  }, [isOpen, customFoods]);
+
+  // Debounced Search with immediate local match
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const trimmed = query.trim();
+    if (!trimmed) {
+      // Default recommended list
+      const defaultStaples = searchLocalFoods('a', customFoods).slice(0, 15);
+      setResults(defaultStaples);
       setApiError(null);
-      setSource('');
+      setSource('Curated Database');
+      setLoading(false);
       return;
     }
 
+    // 1. Instantly display local matches
+    const immediateMatches = searchLocalFoods(trimmed, customFoods);
+    setResults(immediateMatches);
+
+    // 2. Query external APIs with 320ms debounce
+    setLoading(true);
+    setApiError(null);
+
     const timer = setTimeout(async () => {
-      setLoading(true);
-      setApiError(null);
       try {
-        const { results: res, source: src, error } = await searchFoodDatabase(query, customFoods);
+        const { results: res, source: src, error } = await searchFoodDatabase(trimmed, customFoods);
         setResults(res);
         setSource(src);
         if (error) setApiError(error);
       } catch (err) {
-        setApiError('Unable to reach external database. You can add foods manually.');
-        setResults([]);
+        setApiError('External API search timed out. Curated local foods remain active.');
       } finally {
         setLoading(false);
       }
-    }, 350);
+    }, 320);
 
     return () => clearTimeout(timer);
-  }, [query, customFoods]);
+  }, [query, customFoods, isOpen]);
+
+  // Filter results by tab
+  const filteredResults = useMemo(() => {
+    if (activeFilter === 'all') return results;
+    if (activeFilter === 'indian') {
+      return results.filter(
+        (r) =>
+          r.category === 'Indian Staples' ||
+          (r.source && r.source.includes('IFCT')) ||
+          (r.brand && r.brand.toLowerCase().includes('amul'))
+      );
+    }
+    if (activeFilter === 'custom') {
+      return results.filter((r) => r.is_custom || r.source === 'Custom Food');
+    }
+    if (activeFilter === 'staples') {
+      return results.filter((r) => r.is_verified && !r.is_custom);
+    }
+    return results;
+  }, [results, activeFilter]);
 
   // When a food item is selected from search results
   const handleSelectFood = (food) => {
@@ -80,10 +136,19 @@ export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakf
   const handleQuantityChange = (val) => {
     setQuantity(val);
     const num = Number(val);
-    if (selectedFood) {
+    if (selectedFood && !isNaN(num) && num > 0) {
       const calculated = calculateServingNutrition(selectedFood, num, servingUnit);
       setScaledNutrition(calculated);
     }
+  };
+
+  // When user selects a predefined serving option from dropdown
+  const handleServingOptionSelect = (option) => {
+    if (!option || !selectedFood) return;
+    setQuantity(option.amount || 1);
+    setServingUnit(option.unit || 'serving');
+    const calculated = calculateServingNutrition(selectedFood, option.amount || 1, option.unit);
+    setScaledNutrition(calculated);
   };
 
   // Submit to diary
@@ -91,19 +156,34 @@ export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakf
     if (e) e.preventDefault();
     if (!selectedFood || submitting) return;
 
+    const qty = Number(quantity);
+    if (isNaN(qty) || qty <= 0) return;
+
     setSubmitting(true);
     try {
+      const currentNutrition = scaledNutrition || calculateServingNutrition(selectedFood, qty, servingUnit);
+
       const entry = {
         food_id: selectedFood.id,
         name: selectedFood.name,
+        brand: selectedFood.brand || null,
         meal,
-        serving_size: Number(quantity) || 1,
+        serving_size: qty,
         serving_unit: servingUnit,
-        calories: scaledNutrition.calories,
-        protein: scaledNutrition.protein,
-        carbs: scaledNutrition.carbs,
-        fats: scaledNutrition.fats,
+        calories: currentNutrition.calories,
+        protein: currentNutrition.protein,
+        carbs: currentNutrition.carbs,
+        fats: currentNutrition.fats,
+        fiber: currentNutrition.fiber,
+        sugar: currentNutrition.sugar,
+        saturated_fat: currentNutrition.saturated_fat,
+        trans_fat: currentNutrition.trans_fat,
+        sodium: currentNutrition.sodium,
+        potassium: currentNutrition.potassium,
+        micronutrients: currentNutrition.micronutrients || {},
         source: selectedFood.source || 'Database',
+        barcode: selectedFood.barcode || null,
+        external_id: selectedFood.fdc_id || null,
       };
 
       await addFood(entry);
@@ -122,11 +202,11 @@ export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakf
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={selectedFood ? 'Serving size & nutrition' : 'Add food'}
+      title={selectedFood ? 'Serving size & nutrition' : 'Search food'}
       eyebrow={selectedFood ? 'NUTRITION CALCULATOR' : 'FOOD DATABASE'}
-      maxWidth="520px"
+      maxWidth="560px"
     >
-      <div className="space-y-3.5">
+      <div className="space-y-4">
         {/* If a food IS selected, show clean calculator view */}
         {selectedFood ? (
           <div className="space-y-4 animate-fade-in">
@@ -135,197 +215,327 @@ export default function FoodSearchModal({ isOpen, onClose, initialMeal = 'Breakf
               <button
                 type="button"
                 onClick={() => setSelectedFood(null)}
-                className="text-xs text-[#9ca3b2] hover:text-white flex items-center gap-1.5 p-0 bg-transparent border-0 font-medium"
+                className="text-xs text-[#9ca3b2] hover:text-white flex items-center gap-1.5 p-0 bg-transparent border-0 font-medium cursor-pointer"
               >
-                <ArrowLeft size={13} /> Choose a different food
+                <ArrowLeft size={13} /> Back to search results
               </button>
-              <span className="tag green">{selectedFood.source || 'Database'}</span>
+              <span className="tag green text-[10px]">{selectedFood.source || 'Verified'}</span>
             </div>
 
-            {/* Food Summary Card */}
-            <div className="p-3.5 rounded-xl border border-lime/30 bg-[#162013]">
-              <b className="text-white text-sm block">{selectedFood.name}</b>
-              <small className="text-[#a2af97] text-[11px] block mt-0.5">
-                {selectedFood.brand ? `${selectedFood.brand} • ` : ''}Base reference: {selectedFood.serving_size} {selectedFood.serving_unit}
-              </small>
+            {/* Food Summary Banner */}
+            <div className="p-4 rounded-xl border border-lime/30 bg-[#162013]">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <b className="text-white text-base block">{selectedFood.name}</b>
+                  <span className="text-[#a2af97] text-xs block mt-0.5">
+                    {selectedFood.brand ? `${selectedFood.brand} • ` : ''}Base reference: {selectedFood.serving_size} {selectedFood.serving_unit}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="font-display font-extrabold text-2xl text-white block">
+                    {scaledNutrition?.calories ?? selectedFood.calories}
+                  </span>
+                  <small className="text-[10px] text-[#a2af97]">kcal</small>
+                </div>
+              </div>
             </div>
 
-            {/* Serving Size Quantity Recalculator */}
-            <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleAddToDiary} className="space-y-4">
+              {/* Meal Selector */}
               <div>
-                <label className="text-[10px] text-[#aeb5c3] font-semibold block mb-1">
-                  Serving Amount
+                <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                  Target Meal
                 </label>
-                <input
-                  type="number"
-                  min="0.1"
-                  step="any"
-                  value={quantity}
-                  onChange={(e) => handleQuantityChange(e.target.value)}
+                <select
+                  value={meal}
+                  onChange={(e) => setMeal(e.target.value)}
                   className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-2.5 text-white text-xs"
-                  required
-                />
+                >
+                  <option value="Breakfast">Breakfast</option>
+                  <option value="Lunch">Lunch</option>
+                  <option value="Dinner">Dinner</option>
+                  <option value="Snacks">Snacks</option>
+                </select>
               </div>
 
-              <div>
-                <label className="text-[10px] text-[#aeb5c3] font-semibold block mb-1">
-                  Unit
-                </label>
-                <input
-                  type="text"
-                  value={servingUnit}
-                  onChange={(e) => setServingUnit(e.target.value)}
-                  className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-2.5 text-white text-xs"
-                />
-              </div>
-            </div>
+              {/* Predefined Serving Options if available */}
+              {Array.isArray(selectedFood.serving_options) && selectedFood.serving_options.length > 0 && (
+                <div>
+                  <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                    Standard Serving Sizes
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedFood.serving_options.map((opt, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => handleServingOptionSelect(opt)}
+                        className={`text-xs px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                          quantity === opt.amount && servingUnit === opt.unit
+                            ? 'bg-lime text-black border-lime font-bold'
+                            : 'bg-[#141822] text-[#9ba2b1] border-[#293040] hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
-            {/* Meal Selector */}
-            <div>
-              <label className="text-[10px] text-[#aeb5c3] font-semibold block mb-1">
-                Target Meal
-              </label>
-              <select
-                value={meal}
-                onChange={(e) => setMeal(e.target.value)}
-                className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-2.5 text-white text-xs"
-              >
-                <option value="Breakfast">Breakfast</option>
-                <option value="Lunch">Lunch</option>
-                <option value="Dinner">Dinner</option>
-                <option value="Snacks">Snacks</option>
-              </select>
-            </div>
+              {/* Serving Amount and Unit Controls */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                    Amount / Quantity
+                  </label>
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="any"
+                    required
+                    value={quantity}
+                    onChange={(e) => handleQuantityChange(e.target.value)}
+                    className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-2.5 text-white text-xs"
+                  />
+                </div>
 
-            {/* Live Recalculated Nutrition Values */}
-            <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[#252a37] text-center">
-              <div className="p-2.5 rounded-xl bg-[#0d1016] border border-[#242936]">
-                <span className="text-[9px] text-[#8c93a4] font-semibold block">ENERGY</span>
-                <b className="text-white text-xs font-display">{scaledNutrition.calories} kcal</b>
+                <div>
+                  <label className="text-[11px] text-[#aeb5c3] font-semibold block mb-1">
+                    Unit
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={servingUnit}
+                    onChange={(e) => {
+                      setServingUnit(e.target.value);
+                      if (selectedFood) {
+                        setScaledNutrition(
+                          calculateServingNutrition(selectedFood, quantity, e.target.value)
+                        );
+                      }
+                    }}
+                    className="w-full bg-[#0d1016] border border-[#303645] rounded-lg p-2.5 text-white text-xs"
+                  />
+                </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-[#0d1016] border border-[#242936]">
-                <span className="text-[9px] text-purpleAccent font-semibold block">PROTEIN</span>
-                <b className="text-white text-xs font-display">{scaledNutrition.protein} g</b>
-              </div>
-              <div className="p-2.5 rounded-xl bg-[#0d1016] border border-[#242936]">
-                <span className="text-[9px] text-orangeAccent font-semibold block">CARBS</span>
-                <b className="text-white text-xs font-display">{scaledNutrition.carbs} g</b>
-              </div>
-              <div className="p-2.5 rounded-xl bg-[#0d1016] border border-[#242936]">
-                <span className="text-[9px] text-blueAccent font-semibold block">FATS</span>
-                <b className="text-white text-xs font-display">{scaledNutrition.fats} g</b>
-              </div>
-            </div>
 
-            {/* Add to Diary Action Button */}
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleAddToDiary}
-              className="primary w-full py-3 mt-1 justify-center text-xs font-bold"
-            >
-              {submitting ? 'Adding to diary...' : `＋ Add to ${meal} Diary`}
-            </button>
+              {/* Live Scaled Nutrition Breakdown Panel */}
+              <div className="p-3.5 rounded-xl bg-[#0e1117] border border-[#232936] space-y-3">
+                <span className="text-[10px] text-[#8e96a8] font-bold block uppercase tracking-wider">
+                  Live Scaled Nutrition (for {quantity} {servingUnit})
+                </span>
+
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="p-2 rounded-lg bg-[#141823] border border-[#202737]">
+                    <span className="text-[10px] text-[#8e96a8] block">Calories</span>
+                    <strong className="text-sm font-bold text-white block mt-0.5">
+                      {scaledNutrition?.calories ?? 0}
+                    </strong>
+                    <small className="text-[9px] text-[#71798a]">kcal</small>
+                  </div>
+
+                  <div className="p-2 rounded-lg bg-[#141823] border border-[#202737]">
+                    <span className="text-[10px] text-purpleAccent block">Protein</span>
+                    <strong className="text-sm font-bold text-white block mt-0.5">
+                      {scaledNutrition?.protein ?? 0}
+                    </strong>
+                    <small className="text-[9px] text-[#71798a]">grams</small>
+                  </div>
+
+                  <div className="p-2 rounded-lg bg-[#141823] border border-[#202737]">
+                    <span className="text-[10px] text-orangeAccent block">Carbs</span>
+                    <strong className="text-sm font-bold text-white block mt-0.5">
+                      {scaledNutrition?.carbs ?? 0}
+                    </strong>
+                    <small className="text-[9px] text-[#71798a]">grams</small>
+                  </div>
+
+                  <div className="p-2 rounded-lg bg-[#141823] border border-[#202737]">
+                    <span className="text-[10px] text-blueAccent block">Fats</span>
+                    <strong className="text-sm font-bold text-white block mt-0.5">
+                      {scaledNutrition?.fats ?? 0}
+                    </strong>
+                    <small className="text-[9px] text-[#71798a]">grams</small>
+                  </div>
+                </div>
+
+                {/* Sub-macros & Key Minerals preview */}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#939cae] pt-1">
+                  {scaledNutrition?.fiber !== null && (
+                    <span>Fiber: <b className="text-white">{scaledNutrition.fiber}g</b></span>
+                  )}
+                  {scaledNutrition?.sugar !== null && (
+                    <span>Sugar: <b className="text-white">{scaledNutrition.sugar}g</b></span>
+                  )}
+                  {scaledNutrition?.saturated_fat !== null && (
+                    <span>Sat. Fat: <b className="text-white">{scaledNutrition.saturated_fat}g</b></span>
+                  )}
+                  {scaledNutrition?.sodium !== null && (
+                    <span>Sodium: <b className="text-white">{scaledNutrition.sodium}mg</b></span>
+                  )}
+                  {scaledNutrition?.potassium !== null && (
+                    <span>Potassium: <b className="text-white">{scaledNutrition.potassium}mg</b></span>
+                  )}
+                </div>
+              </div>
+
+              {/* Submit Buttons */}
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedFood(null)}
+                  className="secondary flex-1 py-2.5 justify-center text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="primary flex-1 py-2.5 justify-center text-xs font-bold"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" /> Logging...
+                    </>
+                  ) : (
+                    `Add to ${meal}`
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         ) : (
-          /* Search view when no food is yet selected */
+          /* Search & Results View */
           <div className="space-y-3.5">
-            {/* Search Input */}
+            {/* Search Input Bar */}
             <div className="relative">
-              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+              <Search
+                size={16}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#707889]"
+              />
               <input
                 type="text"
+                autoFocus
+                placeholder="Search roti, dal, chicken breast, oats, Amul paneer..."
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search foods (e.g., oats, eggs, chicken, rice)..."
-                className="w-full pl-10 pr-10 py-2.5 text-xs bg-[#0d1016] border border-[#303645] rounded-xl text-white placeholder:text-[#6a7282] focus:border-lime"
-                autoFocus
+                className="w-full pl-10 pr-10 py-3 bg-[#0d1016] border border-[#2a3040] rounded-xl text-white text-xs placeholder:text-[#5a6273] focus:border-lime"
               />
               {loading && (
-                <Loader2 size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-lime animate-spin" />
+                <Loader2
+                  size={15}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-lime animate-spin"
+                />
               )}
             </div>
 
-            {/* Database indicator and custom food bridge */}
-            <div className="flex items-center justify-between text-[11px] text-[#81899a]">
-              {source ? (
-                <span className="flex items-center gap-1 text-lime">
-                  <Sparkles size={12} /> Source: {source}
-                </span>
-              ) : (
-                <span className="text-[#6d7585]">Type to search USDA & verified foods</span>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenCustomFood();
-                }}
-                className="text-lime hover:underline ml-auto flex items-center gap-1 font-semibold bg-transparent border-0"
-              >
-                <Plus size={12} /> Create custom food
-              </button>
+            {/* Filter Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+              {[
+                { id: 'all', label: 'All Items' },
+                { id: 'indian', label: 'Indian Cuisine 🇮🇳' },
+                { id: 'staples', label: 'Verified Staples' },
+                { id: 'custom', label: 'My Custom Foods' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition text-xs border whitespace-nowrap cursor-pointer ${
+                    activeFilter === tab.id
+                      ? 'bg-lime text-black border-lime font-bold'
+                      : 'bg-[#131620] text-[#868e9f] border-[#242a38] hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
+
+            {/* Source indication or API warning */}
+            {source && !loading && (
+              <div className="flex items-center justify-between text-[11px] text-[#788193]">
+                <span>Showing results from: <b className="text-[#aeb5c3]">{source}</b></span>
+                <span>{filteredResults.length} matches</span>
+              </div>
+            )}
 
             {apiError && (
-              <div className="p-2.5 rounded-lg bg-orange-950/40 border border-orange-500/30 text-orange-200 text-[11px] flex items-center gap-2">
+              <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[#221718] border border-[#402325] text-red-300 text-xs">
                 <AlertCircle size={14} className="flex-shrink-0" />
                 <span>{apiError}</span>
               </div>
             )}
 
             {/* Results List */}
-            <div className="max-h-[300px] overflow-y-auto space-y-1.5 pr-1">
-              {results.length > 0 ? (
-                results.map((food) => (
+            <div className="max-h-[340px] overflow-y-auto space-y-1.5 pr-1 divide-y divide-[#1b202c]">
+              {filteredResults.length > 0 ? (
+                filteredResults.map((item) => (
                   <div
-                    key={food.id}
-                    onClick={() => handleSelectFood(food)}
-                    className="p-3 rounded-xl border border-[#242936] bg-[#12151d] hover:border-lime hover:bg-[#181f20] cursor-pointer transition flex items-center justify-between"
+                    key={item.id}
+                    onClick={() => handleSelectFood(item)}
+                    className="p-3 rounded-xl hover:bg-[#151924] transition cursor-pointer flex items-center justify-between gap-3 group pt-2.5"
                   >
-                    <div>
-                      <b className="text-white text-xs block">{food.name}</b>
-                      <div className="flex items-center gap-2 text-[10px] text-[#8c93a4] mt-0.5">
-                        <span>{food.brand || 'Standard'}</span>
-                        <span>•</span>
-                        <span>{food.serving_size} {food.serving_unit}</span>
-                        <span>•</span>
-                        <span className="text-lime font-semibold">{food.calories} kcal</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <b className="text-xs text-white block group-hover:text-lime transition truncate">
+                          {item.name}
+                        </b>
+                        {item.brand && (
+                          <span className="text-[10px] text-[#7c8596] px-1.5 py-0.2 rounded bg-[#181d28] border border-[#232835] truncate max-w-[120px]">
+                            {item.brand}
+                          </span>
+                        )}
+                        {item.is_verified && (
+                          <span className="text-lime text-[10px] flex items-center gap-0.5" title="Verified dataset entry">
+                            ✓
+                          </span>
+                        )}
                       </div>
+
+                      <span className="text-[11px] text-[#828a9c] block mt-0.5 truncate">
+                        {item.serving_size} {item.serving_unit} • {Math.round(Number(item.protein) || 0)}g P •{' '}
+                        {Math.round(Number(item.carbs) || 0)}g C • {Math.round(Number(item.fats) || 0)}g F
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-2.5">
-                      <div className="hidden sm:flex items-center gap-1 text-[10px] text-[#b3b9c7]">
-                        <span className="text-purpleAccent">{food.protein}p</span> /
-                        <span className="text-orangeAccent">{food.carbs}c</span> /
-                        <span className="text-blueAccent">{food.fats}f</span>
-                      </div>
-                      <span className="text-xs text-lime font-bold bg-[#1e2718] px-2 py-1 rounded-md">
-                        Select
+                    <div className="text-right flex-shrink-0">
+                      <strong className="text-xs text-white block">
+                        {formatNumber(item.calories)} kcal
+                      </strong>
+                      <span className="text-[9px] text-[#6d7586] block capitalize">
+                        {item.source || 'Database'}
                       </span>
                     </div>
                   </div>
                 ))
-              ) : query && !loading ? (
-                <div className="p-6 text-center text-[#727a8a] text-xs">
-                  <p className="m-0 mb-2">No matching foods found for "{query}".</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenCustomFood();
-                    }}
-                    className="secondary text-xs"
-                  >
-                    <Plus size={13} /> Create custom food "{query}"
-                  </button>
+              ) : (
+                <div className="py-8 text-center text-[#757d8f] text-xs space-y-2">
+                  <p>No foods found matching "{query}".</p>
+                  <p className="text-[11px]">
+                    Can't find what you're looking for? Enter it as a custom food.
+                  </p>
                 </div>
-              ) : !query ? (
-                <div className="p-5 text-center text-[#727a8a] text-xs">
-                  Type any food or brand name to search verified nutritional data.
-                </div>
-              ) : null}
+              )}
+            </div>
+
+            {/* Footer with Custom Food Button */}
+            <div className="pt-2 border-t border-[#1e2330] flex items-center justify-between text-xs">
+              <span className="text-[11px] text-[#7a8294]">
+                Missing an item?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (onOpenCustomFood) onOpenCustomFood();
+                }}
+                className="text-xs text-lime hover:underline font-semibold flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
+              >
+                <Plus size={12} /> Create custom food
+              </button>
             </div>
           </div>
         )}

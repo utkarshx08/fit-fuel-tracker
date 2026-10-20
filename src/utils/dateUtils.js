@@ -54,3 +54,28 @@ export function getWeekDays(referenceDate = new Date()) {
     };
   });
 }
+
+/**
+ * Shifts an ISO date string by N days (positive or negative)
+ */
+export function shiftDate(dateStr, days = 0) {
+  const parts = (dateStr || toIsoDate()).split('-');
+  const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  d.setDate(d.getDate() + days);
+  return toIsoDate(d);
+}
+
+/**
+ * Returns a human-friendly label like 'Today', 'Yesterday', 'Tomorrow', or 'Wednesday, Oct 18'
+ */
+export function getFriendlyDateLabel(dateStr) {
+  const today = toIsoDate(new Date());
+  const yesterday = shiftDate(today, -1);
+  const tomorrow = shiftDate(today, 1);
+
+  if (dateStr === today) return 'Today';
+  if (dateStr === yesterday) return 'Yesterday';
+  if (dateStr === tomorrow) return 'Tomorrow';
+  return formatDisplayDate(dateStr);
+}
+

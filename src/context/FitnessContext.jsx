@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import { useAuth } from './AuthContext';
 import * as fitnessService from '../services/fitnessService';
 import { calculateDiaryTotals, calculateRemainingCalories } from '../utils/nutritionCalculations';
-import { toIsoDate } from '../utils/dateUtils';
+import { toIsoDate, shiftDate } from '../utils/dateUtils';
 
 const FitnessContext = createContext(null);
 
@@ -105,6 +105,21 @@ export function FitnessProvider({ children }) {
     return calculateRemainingCalories(goals.calories, totals.calories, activity.burned_calories || 0);
   }, [goals.calories, totals.calories, activity.burned_calories]);
 
+  const isOverCalorieGoal = caloriesRemaining < 0;
+
+  // Date navigation helpers
+  const goToPreviousDay = useCallback(() => {
+    setSelectedDate((prev) => shiftDate(prev, -1));
+  }, []);
+
+  const goToNextDay = useCallback(() => {
+    setSelectedDate((prev) => shiftDate(prev, 1));
+  }, []);
+
+  const goToToday = useCallback(() => {
+    setSelectedDate(toIsoDate(new Date()));
+  }, []);
+
   // Food Diary Actions
   const addFood = async (entry) => {
     try {
@@ -118,6 +133,24 @@ export function FitnessProvider({ children }) {
     } catch (err) {
       console.error('Error adding food:', err);
       showToast('Failed to add food entry', 'error');
+      throw err;
+    }
+  };
+
+  const duplicateFood = async (entryId, targetMeal = null, targetDate = null) => {
+    try {
+      const saved = await fitnessService.duplicateFoodDiaryEntry(
+        userId,
+        entryId,
+        targetMeal,
+        targetDate || selectedDate
+      );
+      setFoods((prev) => [...prev, saved]);
+      showToast(`Food entry duplicated to ${saved.meal}!`, 'success');
+      return saved;
+    } catch (err) {
+      console.error('Error duplicating food:', err);
+      showToast('Failed to duplicate food entry', 'error');
       throw err;
     }
   };
@@ -162,6 +195,7 @@ export function FitnessProvider({ children }) {
 
   // Saved Meals Actions
   const addSavedMeal = async (mealData) => {
+
     try {
       const saved = await fitnessService.createSavedMeal(userId, mealData);
       setSavedMeals((prev) => [saved, ...prev]);
@@ -327,10 +361,15 @@ export function FitnessProvider({ children }) {
     storageMode,
     totals,
     caloriesRemaining,
+    isOverCalorieGoal,
+    goToPreviousDay,
+    goToNextDay,
+    goToToday,
     loading,
     toast,
     showToast,
     addFood,
+    duplicateFood,
     updateFood,
     deleteFood,
     addCustomFood,

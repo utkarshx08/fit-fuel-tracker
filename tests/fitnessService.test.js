@@ -5,7 +5,7 @@ import {
   addFoodDiaryEntry,
   updateFoodDiaryEntry,
   deleteFoodDiaryEntry,
-} from '../src/services/fitnessService';
+} from '../src/services/fitnessService.js';
 
 describe('Fitness Service & Food Diary Operations', () => {
   beforeEach(() => {

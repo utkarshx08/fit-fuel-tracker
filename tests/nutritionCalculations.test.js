@@ -60,10 +60,11 @@ describe('Nutrition Calculations', () => {
     expect(pcts.fatsPct).toBe(0);
   });
 
-  it('calculates remaining calories given goals and burned energy', () => {
+  it('calculates remaining calories given goals and burned energy (allows negative when exceeding target)', () => {
     expect(calculateRemainingCalories(2800, 800, 0)).toBe(2000);
     expect(calculateRemainingCalories(2800, 800, 200)).toBe(2200);
-    expect(calculateRemainingCalories(2000, 2500, 0)).toBe(0); // non-negative
+    expect(calculateRemainingCalories(2000, 2500, 0)).toBe(-500); // FitFuel 2.0 negative value
+    expect(calculateRemainingCalories(2000, 2500, 0, false)).toBe(0); // non-negative fallback
   });
 
   it('calculates progress percentage capped at 100% by default', () => {
@@ -71,5 +72,62 @@ describe('Nutrition Calculations', () => {
     expect(calculateProgressPercentage(1500, 1000)).toBe(100);
     expect(calculateProgressPercentage(1500, 1000, true)).toBe(150); // allowOver
     expect(calculateProgressPercentage(0, 0)).toBe(0);
+  });
+
+  it('accurately converts units: kg, oz, ml, cups, and discrete items', () => {
+    const foodInGrams = {
+      name: 'Paneer',
+      serving_size: 100,
+      serving_unit: 'g',
+      calories: 265,
+      protein: 18.3,
+      carbs: 3.4,
+      fats: 20.8,
+    };
+
+    // 0.2 kg = 200g (double)
+    const scaledKg = calculateServingNutrition(foodInGrams, 0.2, 'kg');
+    expect(scaledKg.calories).toBe(530);
+    expect(scaledKg.protein).toBe(36.6);
+
+    // 1 oz ~ 28.35g
+    const scaledOz = calculateServingNutrition(foodInGrams, 1, 'oz');
+    expect(scaledOz.calories).toBe(75); // 265 * 0.2835 ~ 75
+
+    // Milk density volume to weight: 244ml glass of toned milk
+    const milk = {
+      name: 'Toned Milk',
+      serving_size: 100,
+      serving_unit: 'ml',
+      calories: 58,
+      protein: 3.2,
+      carbs: 4.7,
+      fats: 3.0,
+      calcium: 120,
+    };
+    const scaledMilk = calculateServingNutrition(milk, 244, 'ml');
+    expect(scaledMilk.calories).toBe(142);
+    expect(scaledMilk.micronutrients.calcium).toBe(292.8);
+  });
+
+  it('scales micronutrients and preserves null for unrecorded micronutrients without forcing zero', () => {
+    const foodWithMicros = {
+      name: 'Raw Spinach',
+      serving_size: 100,
+      serving_unit: 'g',
+      calories: 23,
+      protein: 2.9,
+      carbs: 3.6,
+      fats: 0.4,
+      iron: 2.7,
+      vitamin_c: 28.1,
+      vitamin_d: null, // Unknown/unrecorded
+    };
+
+    const scaled = calculateServingNutrition(foodWithMicros, 200, 'g');
+    expect(scaled.calories).toBe(46);
+    expect(scaled.micronutrients.iron).toBe(5.4);
+    expect(scaled.micronutrients.vitamin_c).toBe(56.2);
+    expect(scaled.micronutrients.vitamin_d).toBeNull(); // Still null, NOT 0!
   });
 });

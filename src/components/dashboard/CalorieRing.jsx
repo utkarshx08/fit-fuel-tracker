@@ -12,7 +12,9 @@ export default function CalorieRing() {
   const pct = calculateProgressPercentage(consumed, goal);
   const isOver = consumed > goal;
 
-  const ringConic = `conic-gradient(var(--lime) 0% ${pct}%, #2b303a ${pct}% 100%)`;
+  const ringConic = isOver
+    ? `conic-gradient(#f87171 0% 100%, #2b303a 100% 100%)`
+    : `conic-gradient(var(--lime) 0% ${pct}%, #2b303a ${pct}% 100%)`;
 
   return (
     <article className="panel flex flex-col justify-between">
@@ -21,7 +23,13 @@ export default function CalorieRing() {
           <small className="eyebrow block">CALORIES</small>
           <h3 className="font-display font-bold text-base text-white m-0 mt-1">Daily energy</h3>
         </div>
-        <span className={`tag ${isOver ? 'tag' : 'green'}`}>
+        <span
+          className={`tag ${
+            isOver
+              ? 'bg-rose-950/80 text-rose-300 border border-rose-800/60'
+              : 'green'
+          }`}
+        >
           {isOver ? 'Over target' : 'On track'}
         </span>
       </div>
@@ -33,8 +41,14 @@ export default function CalorieRing() {
           style={{ background: ringConic }}
         >
           <div>
-            <b>{formatNumber(caloriesRemaining)}</b>
-            <small>kcal left</small>
+            <b className={isOver ? 'text-rose-400' : ''}>
+              {isOver
+                ? `-${formatNumber(Math.abs(caloriesRemaining))}`
+                : formatNumber(caloriesRemaining)}
+            </b>
+            <small className={isOver ? 'text-rose-300' : ''}>
+              {isOver ? 'kcal over' : 'kcal left'}
+            </small>
           </div>
         </div>
 
