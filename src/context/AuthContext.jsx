@@ -3,6 +3,11 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 const AuthContext = createContext(null);
 
+const ADMIN_EMAILS = (import.meta.env.VITE_ADMIN_EMAILS || '')
+  .split(',')
+  .map((email) => email.trim().toLowerCase())
+  .filter(Boolean);
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [session, setSession] = useState(null);
@@ -140,12 +145,17 @@ export function AuthProvider({ children }) {
     setUser(demoUser);
   };
 
+  const isAdmin = Boolean(
+    user?.email && ADMIN_EMAILS.includes(user.email.trim().toLowerCase())
+  );
+
   const value = {
     user,
     session,
     loading,
     authError,
     isConfigured,
+    isAdmin,
     signUp,
     signIn,
     resendConfirmationEmail,

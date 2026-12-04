@@ -58,7 +58,7 @@ function maskKey(key) {
 }
 
 export default function SettingsPage() {
-  const { isConfigured, user } = useAuth();
+  const { isConfigured, isAdmin, user } = useAuth();
 
   const [testing, setTesting] = useState(false);
   const [testResults, setTestResults] = useState(null);
@@ -275,7 +275,8 @@ export default function SettingsPage() {
       {/* Goal Settings */}
       <GoalSettingsForm />
 
-      {/* Cloud & Database Integration Diagnostics */}
+      {/* Cloud & Database Integration Diagnostics (Admin Only) */}
+      {isAdmin && (
       <article className="panel">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-5">
           <div>
@@ -611,6 +612,7 @@ export default function SettingsPage() {
           )}
         </div>
       </article>
+      )}
     </section>
   );
 }
