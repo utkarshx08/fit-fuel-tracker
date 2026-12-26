@@ -1,19 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Sidebar from './components/common/Sidebar';
 import Navbar from './components/common/Navbar';
 import Toast from './components/common/Toast';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 
-// Pages
-import DashboardPage from './pages/DashboardPage';
-import FoodDiaryPage from './pages/FoodDiaryPage';
-import WorkoutsPage from './pages/WorkoutsPage';
-import ProgressPage from './pages/ProgressPage';
-import SettingsPage from './pages/SettingsPage';
-import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import NotFoundPage from './pages/NotFoundPage';
+// Pages (lazy-loaded for faster initial load and per-route browser caching)
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const FoodDiaryPage = lazy(() => import('./pages/FoodDiaryPage'));
+const WorkoutsPage = lazy(() => import('./pages/WorkoutsPage'));
+const ProgressPage = lazy(() => import('./pages/ProgressPage'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
+
+function PageLoader() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center text-xs text-[#9ca3b2]">
+      Loading...
+    </div>
+  );
+}
 
 function AppLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -68,7 +76,8 @@ function AppLayout({ children }) {
 
 export default function App() {
   return (
-    <Routes>
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
       {/* Public Auth Routes */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
@@ -140,6 +149,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

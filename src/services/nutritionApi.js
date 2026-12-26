@@ -26,9 +26,54 @@ export const getUsdaKey = () => {
 const USDA_BASE_URL = 'https://api.nal.usda.gov/fdc/v1';
 const OFF_DIRECT_URL = 'https://world.openfoodfacts.org/cgi/search.pl';
 
-// In-memory cache for external search queries (TTL: 15 minutes)
+// In-memory + localStorage cache for external search queries (TTL: 24 hours)
 const searchCache = new Map();
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const STORAGE_CACHE_KEY = 'fitfuel_nutrition_search_cache_v1';
+const MAX_STORAGE_ENTRIES = 50;
+
+function readStorageCache() {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(STORAGE_CACHE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function getCachedSearch(cacheKey) {
+  const mem = searchCache.get(cacheKey);
+  if (mem && Date.now() - mem.timestamp < CACHE_TTL_MS) {
+    return mem.data;
+  }
+  const stored = readStorageCache()[cacheKey];
+  if (stored && Date.now() - stored.timestamp < CACHE_TTL_MS) {
+    searchCache.set(cacheKey, stored);
+    return stored.data;
+  }
+  return null;
+}
+
+function setCachedSearch(cacheKey, data) {
+  const entry = { data, timestamp: Date.now() };
+  searchCache.set(cacheKey, entry);
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const all = readStorageCache();
+    all[cacheKey] = entry;
+    const keys = Object.keys(all);
+    if (keys.length > MAX_STORAGE_ENTRIES) {
+      keys
+        .sort((a, b) => (all[a]?.timestamp || 0) - (all[b]?.timestamp || 0))
+        .slice(0, keys.length - MAX_STORAGE_ENTRIES)
+        .forEach((k) => delete all[k]);
+    }
+    localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota or serialization errors
+  }
+}
 
 export const VERIFIED_STAPLE_FOODS = CURATED_FOOD_DATABASE;
 
@@ -78,9 +123,9 @@ export async function searchUSDA(query) {
 
   const apiKey = getUsdaKey();
   const cacheKey = `usda_${trimmed.toLowerCase()}`;
-  const cached = searchCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.data;
+  const cached = getCachedSearch(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const url = `${USDA_BASE_URL}/foods/search?api_key=${encodeURIComponent(apiKey)}`;
@@ -234,7 +279,7 @@ export async function searchUSDA(query) {
     };
   });
 
-  searchCache.set(cacheKey, { data: results, timestamp: Date.now() });
+  setCachedSearch(cacheKey, results);
   return results;
 }
 
@@ -246,9 +291,9 @@ export async function searchOpenFoodFacts(query) {
   if (!trimmed) return [];
 
   const cacheKey = `off_${trimmed.toLowerCase()}`;
-  const cached = searchCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.data;
+  const cached = getCachedSearch(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const isDev = typeof window !== 'undefined' && window.location.hostname === 'localhost';
@@ -321,7 +366,7 @@ export async function searchOpenFoodFacts(query) {
           })
           .filter((item) => item.calories > 0 || item.protein > 0);
 
-        searchCache.set(cacheKey, { data: products, timestamp: Date.now() });
+        setCachedSearch(cacheKey, products);
         return products;
       }
     } catch (err) {
