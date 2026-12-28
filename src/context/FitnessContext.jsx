@@ -6,6 +6,27 @@ import { toIsoDate, shiftDate } from '../utils/dateUtils';
 
 const FitnessContext = createContext(null);
 
+const getCacheKey = (userId, date) => `fitfuel_swr_cache_${userId || 'guest'}_${date}`;
+
+function readStateCache(cacheKey) {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(cacheKey);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStateCache(cacheKey, snapshot) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(cacheKey, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function FitnessProvider({ children }) {
   const { user, isConfigured } = useAuth();
   const userId = user?.id || null;
@@ -49,9 +70,25 @@ export function FitnessProvider({ children }) {
     };
   }, []);
 
-  // Fetch all initial data
+  // Fetch all initial data (stale-while-revalidate via browser localStorage)
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = getCacheKey(userId, selectedDate);
+    const cached = readStateCache(cacheKey);
+
+    if (cached) {
+      if (cached.profile) setProfile(cached.profile);
+      if (cached.goals) setGoals(cached.goals);
+      if (cached.foods) setFoods(cached.foods);
+      if (cached.workouts) setWorkouts(cached.workouts);
+      if (cached.weights) setWeights(cached.weights);
+      if (cached.activity) setActivity(cached.activity);
+      if (cached.customFoods) setCustomFoods(cached.customFoods);
+      if (cached.savedMeals) setSavedMeals(cached.savedMeals);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     try {
       const [
         profileData,
@@ -84,9 +121,22 @@ export function FitnessProvider({ children }) {
       if (customFoodsData) setCustomFoods(customFoodsData);
       if (savedMealsData) setSavedMeals(savedMealsData);
       if (readiness) setDbReadiness(readiness);
+
+      writeStateCache(cacheKey, {
+        profile: profileData,
+        goals: goalsData,
+        foods: diaryData,
+        workouts: workoutsData,
+        weights: weightsData,
+        activity: activityData,
+        customFoods: customFoodsData,
+        savedMeals: savedMealsData,
+      });
     } catch (err) {
       console.error('Error loading fitness data:', err);
-      showToast('Error syncing with cloud, using local cache', 'error');
+      if (!cached) {
+        showToast('Error syncing with cloud, using local cache', 'error');
+      }
     } finally {
       setLoading(false);
     }
